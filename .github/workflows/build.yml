@@ -2,6 +2,11 @@ name: Build Firmware
 
 on:
   workflow_dispatch:
+    inputs:
+      board:
+        description: "Only build this device_db.yaml board key (leave empty to build everything, as before)"
+        required: false
+        default: ""
 #  push:
 #    branches:
 #      - main
@@ -61,9 +66,16 @@ jobs:
         make tools/clean_z2m_index 
 
     - name: Build for all boards
+      env:
+        ONLY_BOARD: ${{ inputs.board }}
       run: |
         source .venv/bin/activate
         yq -r 'to_entries | sort_by(.key)[] | "\(.key) \(.value.device_type) \(.value.build)"' device_db.yaml | while read ITER TYPE BUILD; do
+
+          if [ -n "$ONLY_BOARD" ] && [ "$ITER" != "$ONLY_BOARD" ]; then
+            echo "Skipping $ITER (only building $ONLY_BOARD)."
+            continue
+          fi
 
           if [ "$BUILD" = "no" ]; then
             echo "Skipping $ITER as building this model is disabled in the db."

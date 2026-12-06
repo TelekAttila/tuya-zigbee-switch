@@ -31,6 +31,11 @@ typedef struct {
     uint8_t              level_move_rate;
     uint8_t              level_move_direction;
     led_t *              indicator_led;
+    // True while this switch and at least one sibling switch (another
+    // zigbee_switch_cluster on the same device) are physically held down
+    // together ("combo"). Set at the press that detects the combo, cleared
+    // at whichever of the two buttons releases first.
+    uint8_t              combo_active;
 } zigbee_switch_cluster;
 
 void switch_cluster_add_to_endpoint(zigbee_switch_cluster *cluster,

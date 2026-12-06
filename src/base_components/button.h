@@ -27,7 +27,12 @@ typedef struct {
     ev_button_callback_t             on_press;
     ev_button_callback_t             on_long_press;
     ev_button_callback_t             on_release;
+    // Called every held_tick_interval_ms while the button stays pressed
+    // (in addition to on_press/on_long_press/on_release). Disabled (never
+    // called, no extra rescheduling) when held_tick_interval_ms == 0.
+    ev_button_callback_t             on_held_tick;
     ev_button_multi_press_callback_t on_multi_press;
+    uint16_t                         held_tick_interval_ms;
     void *                           callback_param;
 } button_t;
 

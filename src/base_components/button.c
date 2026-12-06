@@ -47,12 +47,31 @@ void _btn_update_callback(void *arg) {
     btn_update_debounced(button,
                          button->debounce_last_state == button->pressed_when_high,
                          button->debounce_last_change);
+
     if (button->pressed && !button->long_pressed) {
         uint32_t pressed_for = hal_millis() - button->pressed_at_ms;
-        hal_tasks_schedule(&button->update_task,
-                           pressed_for < button->long_press_duration_ms
-                           ? button->long_press_duration_ms - pressed_for
-                           : 0);
+        uint32_t until_long_press = pressed_for < button->long_press_duration_ms
+                                   ? button->long_press_duration_ms - pressed_for
+                                   : 0;
+        uint32_t next_delay = until_long_press;
+        // If a heartbeat interval is configured, wake up at least that often
+        // even before the long-press threshold is reached, so a sibling
+        // switch that gets pressed shortly after this one can still observe
+        // button->pressed go true promptly (used for combo detection).
+        if (button->held_tick_interval_ms > 0 &&
+            button->held_tick_interval_ms < next_delay) {
+            next_delay = button->held_tick_interval_ms;
+        }
+        hal_tasks_schedule(&button->update_task, next_delay);
+        return;
+    }
+
+    if (button->pressed && button->long_pressed &&
+        button->held_tick_interval_ms > 0) {
+        if (button->on_held_tick != NULL) {
+            button->on_held_tick(button->callback_param);
+        }
+        hal_tasks_schedule(&button->update_task, button->held_tick_interval_ms);
     }
 }
 

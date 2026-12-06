@@ -20,6 +20,10 @@ const uint16_t multistate_num_of_states  = 3;
 #define MULTISTATE_LONG_PRESS      2
 #define MULTISTATE_POSITION_ON     3
 #define MULTISTATE_POSITION_OFF    4
+// Reported on every switch that is currently part of a "combo" (two or more
+// switches on this device physically held down at the same time). Only used
+// in momentary modes; toggle-type switches never enter combo.
+#define MULTISTATE_COMBO_PRESS     5
 
 extern zigbee_relay_cluster relay_clusters[];
 extern uint8_t relay_clusters_cnt;
@@ -29,6 +33,8 @@ extern uint8_t switch_clusters_cnt;
 void switch_cluster_on_button_press(zigbee_switch_cluster *cluster);
 void switch_cluster_on_button_release(zigbee_switch_cluster *cluster);
 void switch_cluster_on_button_long_press(zigbee_switch_cluster *cluster);
+void switch_cluster_on_button_held_tick(zigbee_switch_cluster *cluster);
+void synchronize_multistate_state(zigbee_switch_cluster *cluster);
 static bool switch_cluster_has_valid_relay(
     const zigbee_switch_cluster *cluster);
 
@@ -55,6 +61,30 @@ void update_switch_clusters() {
 
 static bool switch_cluster_has_valid_relay(const zigbee_switch_cluster *cluster) {
     return cluster->relay_index > 0 && cluster->relay_index <= relay_clusters_cnt;
+}
+
+// Any other switch_cluster on this device whose button is currently held
+// down, besides `cluster` itself.
+static zigbee_switch_cluster *switch_cluster_find_pressed_sibling(
+    const zigbee_switch_cluster *cluster) {
+    for (int i = 0; i < switch_clusters_cnt; i++) {
+        zigbee_switch_cluster *sibling = &switch_clusters[i];
+        if (sibling == cluster) {
+            continue;
+        }
+        if (sibling->button->pressed) {
+            return sibling;
+        }
+    }
+    return NULL;
+}
+
+static void switch_cluster_set_multistate(zigbee_switch_cluster *cluster,
+                                          uint16_t state) {
+    cluster->multistate_state = state;
+    hal_zigbee_notify_attribute_changed(cluster->endpoint,
+                                        ZCL_CLUSTER_MULTISTATE_INPUT_BASIC,
+                                        ZCL_ATTR_MULTISTATE_INPUT_PRESENT_VALUE);
 }
 
 static void switch_cluster_flash_indicator(zigbee_switch_cluster *cluster) {
@@ -98,6 +128,8 @@ void switch_cluster_add_to_endpoint(zigbee_switch_cluster *cluster,
         (ev_button_callback_t)switch_cluster_on_button_release;
     cluster->button->on_long_press =
         (ev_button_callback_t)switch_cluster_on_button_long_press;
+    cluster->button->on_held_tick =
+        (ev_button_callback_t)switch_cluster_on_button_held_tick;
     cluster->button->callback_param = cluster;
 
     SETUP_ATTR(0, ZCL_ATTR_ONOFF_CONFIGURATION_SWITCH_TYPE, ZCL_DATA_TYPE_ENUM8,
@@ -357,6 +389,22 @@ void switch_cluster_on_button_press(zigbee_switch_cluster *cluster) {
         return;
     }
 
+    {
+        zigbee_switch_cluster *pressed_sibling =
+            switch_cluster_find_pressed_sibling(cluster);
+        if (pressed_sibling != NULL) {
+            // Combo: this switch and a sibling are both held down at once.
+            // Consume the whole gesture here — no relay/binding/level-move
+            // side effects for either switch, just the combo_press report.
+            cluster->combo_active = true;
+            switch_cluster_set_multistate(cluster, MULTISTATE_COMBO_PRESS);
+
+            pressed_sibling->combo_active = true;
+            switch_cluster_set_multistate(pressed_sibling, MULTISTATE_COMBO_PRESS);
+            return;
+        }
+    }
+
     if (cluster->relay_mode == ZCL_ONOFF_CONFIGURATION_RELAY_MODE_RISE) {
         switch_cluster_relay_action_on(cluster);
     }
@@ -372,6 +420,28 @@ void switch_cluster_on_button_press(zigbee_switch_cluster *cluster) {
 }
 
 void switch_cluster_on_button_release(zigbee_switch_cluster *cluster) {
+    if (cluster->combo_active) {
+        cluster->combo_active = false;
+        switch_cluster_set_multistate(cluster, MULTISTATE_NOT_PRESSED);
+
+        // The sibling that formed this combo has no release edge of its own
+        // while it stays physically held — resume its normal press/long_press
+        // reporting instead of leaving it stuck on combo_press.
+        for (int i = 0; i < switch_clusters_cnt; i++) {
+            zigbee_switch_cluster *sibling = &switch_clusters[i];
+            if (sibling == cluster || !sibling->combo_active) {
+                continue;
+            }
+            sibling->combo_active = false;
+            if (sibling->button->pressed) {
+                synchronize_multistate_state(sibling);
+            } else {
+                switch_cluster_set_multistate(sibling, MULTISTATE_NOT_PRESSED);
+            }
+        }
+        return;
+    }
+
     if (cluster->mode == ZCL_ONOFF_CONFIGURATION_SWITCH_TYPE_TOGGLE) {
         // Only flash on release for toggles,
         // for momentary flash on press only
@@ -410,6 +480,13 @@ void switch_cluster_on_button_release(zigbee_switch_cluster *cluster) {
 }
 
 void switch_cluster_on_button_long_press(zigbee_switch_cluster *cluster) {
+    if (cluster->combo_active) {
+        // Already reported as combo_press when the combo was detected; a
+        // held combo does not additionally escalate into relay/level-move
+        // behavior, and must not overwrite the combo_press report.
+        return;
+    }
+
     if (cluster->mode == ZCL_ONOFF_CONFIGURATION_SWITCH_TYPE_TOGGLE) {
         // Toggle does not support modes (RISE, SHORT, LONG)
         return;
@@ -428,6 +505,18 @@ void switch_cluster_on_button_long_press(zigbee_switch_cluster *cluster) {
     switch_cluster_level_control(cluster);
 
     cluster->multistate_state = MULTISTATE_LONG_PRESS;
+    hal_zigbee_notify_attribute_changed(cluster->endpoint,
+                                        ZCL_CLUSTER_MULTISTATE_INPUT_BASIC,
+                                        ZCL_ATTR_MULTISTATE_INPUT_PRESENT_VALUE);
+}
+
+// Re-asserts whatever this switch is currently reporting (press, long_press
+// or combo_press), roughly every held_tick_interval_ms while held. Does not
+// change any state itself — the live GPIO-driven press/release/combo
+// handlers above remain the single source of truth for transitions. This is
+// a pure liveness/robustness report, so periodic polling or missed network
+// messages do not leave a stale state cached on the coordinator side.
+void switch_cluster_on_button_held_tick(zigbee_switch_cluster *cluster) {
     hal_zigbee_notify_attribute_changed(cluster->endpoint,
                                         ZCL_CLUSTER_MULTISTATE_INPUT_BASIC,
                                         ZCL_ATTR_MULTISTATE_INPUT_PRESENT_VALUE);

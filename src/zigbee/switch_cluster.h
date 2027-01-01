@@ -25,7 +25,7 @@ typedef struct {
     uint8_t              relay_index;
     uint8_t              binded_mode;
     button_t *           button;
-    hal_zigbee_attribute attr_infos[8];
+    hal_zigbee_attribute attr_infos[11];
     uint16_t             multistate_state;
     hal_zigbee_attribute multistate_attr_infos[4];
     uint8_t              level_move_rate;
@@ -36,6 +36,13 @@ typedef struct {
     // together ("combo"). Set at the press that detects the combo, cleared
     // at whichever of the two buttons releases first.
     uint8_t              combo_active;
+    // Light controller role of this switch (LIGHT_CTRL_ROLE_*). When not
+    // NONE and the switch is momentary, gestures drive the bound lamp via
+    // light_ctrl instead of the stock binding/level-move actions.
+    uint8_t              light_ctrl_role;
+    // Set on the switch that stays held after a combo ended, so the rest of
+    // that hold (long press, release) does not count as a gesture of its own.
+    uint8_t              light_ctrl_suppress;
 } zigbee_switch_cluster;
 
 void switch_cluster_add_to_endpoint(zigbee_switch_cluster *cluster,

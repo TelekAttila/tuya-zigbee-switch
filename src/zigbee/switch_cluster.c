@@ -8,6 +8,7 @@
 #include "hal/printf_selector.h"
 #include "hal/system.h"
 #include "hal/tasks.h"
+#include "light_ctrl.h"
 #include "relay_cluster.h"
 #include "zigbee_commands.h"
 
@@ -77,6 +78,14 @@ static zigbee_switch_cluster *switch_cluster_find_pressed_sibling(
         }
     }
     return NULL;
+}
+
+// True when this switch drives the bound lamp through light_ctrl. Only
+// momentary switches can: the gestures need press/hold/release edges.
+static bool switch_cluster_uses_light_ctrl(
+    const zigbee_switch_cluster *cluster) {
+    return cluster->light_ctrl_role != LIGHT_CTRL_ROLE_NONE &&
+           cluster->mode != ZCL_ONOFF_CONFIGURATION_SWITCH_TYPE_TOGGLE;
 }
 
 static void switch_cluster_set_multistate(zigbee_switch_cluster *cluster,
@@ -149,11 +158,19 @@ void switch_cluster_add_to_endpoint(zigbee_switch_cluster *cluster,
                ZCL_DATA_TYPE_UINT8, ATTR_WRITABLE, cluster->level_move_rate);
     SETUP_ATTR(7, ZCL_ATTR_ONOFF_CONFIGURATION_SWITCH_BINDING_MODE,
                ZCL_DATA_TYPE_ENUM8, ATTR_WRITABLE, cluster->binded_mode);
+    SETUP_ATTR(8, ZCL_ATTR_ONOFF_CONFIGURATION_LIGHT_CTRL_ROLE,
+               ZCL_DATA_TYPE_ENUM8, ATTR_WRITABLE, cluster->light_ctrl_role);
+    // Profile and tracked state are device-wide: every switch endpoint
+    // exposes the same two variables.
+    SETUP_ATTR(9, ZCL_ATTR_ONOFF_CONFIGURATION_LIGHT_CTRL_PROFILE,
+               ZCL_DATA_TYPE_ENUM8, ATTR_WRITABLE, light_ctrl_profile);
+    SETUP_ATTR(10, ZCL_ATTR_ONOFF_CONFIGURATION_LIGHT_CTRL_STATE,
+               ZCL_DATA_TYPE_UINT16, ATTR_WRITABLE, light_ctrl_state);
 
     // Configuration
     endpoint->clusters[endpoint->cluster_count].cluster_id =
         ZCL_CLUSTER_ON_OFF_SWITCH_CONFIG;
-    endpoint->clusters[endpoint->cluster_count].attribute_count = 8;
+    endpoint->clusters[endpoint->cluster_count].attribute_count = 11;
     endpoint->clusters[endpoint->cluster_count].attributes      = cluster->attr_infos;
     endpoint->clusters[endpoint->cluster_count].is_server       = 1;
     endpoint->cluster_count++;
@@ -197,6 +214,17 @@ void switch_cluster_add_to_endpoint(zigbee_switch_cluster *cluster,
     endpoint->clusters[endpoint->cluster_count].attributes      = NULL;
     endpoint->clusters[endpoint->cluster_count].is_server       = 0;
     endpoint->cluster_count++;
+
+    // Output Color Control, so the light controller's colour commands can
+    // be bound to a lamp. Only the light controller endpoint sends them.
+    if (endpoint->endpoint == LIGHT_CTRL_ENDPOINT) {
+        endpoint->clusters[endpoint->cluster_count].cluster_id =
+            ZCL_CLUSTER_COLOR_CONTROL;
+        endpoint->clusters[endpoint->cluster_count].attribute_count = 0;
+        endpoint->clusters[endpoint->cluster_count].attributes      = NULL;
+        endpoint->clusters[endpoint->cluster_count].is_server       = 0;
+        endpoint->cluster_count++;
+    }
 }
 
 // Perform the relay action for ON position (position 1 in ZCL docs)
@@ -401,6 +429,16 @@ void switch_cluster_on_button_press(zigbee_switch_cluster *cluster) {
 
             pressed_sibling->combo_active = true;
             switch_cluster_set_multistate(pressed_sibling, MULTISTATE_COMBO_PRESS);
+
+            if (switch_cluster_uses_light_ctrl(cluster) ||
+                switch_cluster_uses_light_ctrl(pressed_sibling)) {
+                // A hold that was already dimming ends here, at the level
+                // it has reached, before the combo action runs.
+                if (switch_cluster_uses_light_ctrl(pressed_sibling)) {
+                    light_ctrl_long_press_end(pressed_sibling->light_ctrl_role);
+                }
+                light_ctrl_combo();
+            }
             return;
         }
     }
@@ -409,7 +447,8 @@ void switch_cluster_on_button_press(zigbee_switch_cluster *cluster) {
         switch_cluster_relay_action_on(cluster);
     }
 
-    if (cluster->binded_mode == ZCL_ONOFF_CONFIGURATION_BINDED_MODE_RISE) {
+    if (cluster->binded_mode == ZCL_ONOFF_CONFIGURATION_BINDED_MODE_RISE &&
+        !switch_cluster_uses_light_ctrl(cluster)) {
         switch_cluster_binding_action_on(cluster);
     }
 
@@ -434,6 +473,7 @@ void switch_cluster_on_button_release(zigbee_switch_cluster *cluster) {
             }
             sibling->combo_active = false;
             if (sibling->button->pressed) {
+                sibling->light_ctrl_suppress = true;
                 synchronize_multistate_state(sibling);
             } else {
                 switch_cluster_set_multistate(sibling, MULTISTATE_NOT_PRESSED);
@@ -461,7 +501,21 @@ void switch_cluster_on_button_release(zigbee_switch_cluster *cluster) {
         return;
     }
 
-    if (cluster->multistate_state != MULTISTATE_LONG_PRESS) {
+    if (switch_cluster_uses_light_ctrl(cluster)) {
+        // The light controller replaces the stock binding and level-move
+        // actions; the relay keeps following its own relay_mode.
+        if (cluster->multistate_state != MULTISTATE_LONG_PRESS) {
+            if (cluster->relay_mode == ZCL_ONOFF_CONFIGURATION_RELAY_MODE_SHORT) {
+                switch_cluster_relay_action_on(cluster);
+            }
+            if (!cluster->light_ctrl_suppress) {
+                light_ctrl_short_press(cluster->light_ctrl_role);
+            }
+        } else if (!cluster->light_ctrl_suppress) {
+            light_ctrl_long_press_end(cluster->light_ctrl_role);
+        }
+        cluster->light_ctrl_suppress = false;
+    } else if (cluster->multistate_state != MULTISTATE_LONG_PRESS) {
         if (cluster->relay_mode == ZCL_ONOFF_CONFIGURATION_RELAY_MODE_SHORT) {
             switch_cluster_relay_action_on(cluster);
         }
@@ -498,11 +552,17 @@ void switch_cluster_on_button_long_press(zigbee_switch_cluster *cluster) {
         }
     }
 
-    if (cluster->binded_mode == ZCL_ONOFF_CONFIGURATION_BINDED_MODE_LONG) {
-        switch_cluster_binding_action_on(cluster);
-    }
+    if (switch_cluster_uses_light_ctrl(cluster)) {
+        if (!cluster->light_ctrl_suppress) {
+            light_ctrl_long_press_start(cluster->light_ctrl_role);
+        }
+    } else {
+        if (cluster->binded_mode == ZCL_ONOFF_CONFIGURATION_BINDED_MODE_LONG) {
+            switch_cluster_binding_action_on(cluster);
+        }
 
-    switch_cluster_level_control(cluster);
+        switch_cluster_level_control(cluster);
+    }
 
     cluster->multistate_state = MULTISTATE_LONG_PRESS;
     hal_zigbee_notify_attribute_changed(cluster->endpoint,
@@ -517,6 +577,10 @@ void switch_cluster_on_button_long_press(zigbee_switch_cluster *cluster) {
 // a pure liveness/robustness report, so periodic polling or missed network
 // messages do not leave a stale state cached on the coordinator side.
 void switch_cluster_on_button_held_tick(zigbee_switch_cluster *cluster) {
+    if (switch_cluster_uses_light_ctrl(cluster) && !cluster->combo_active &&
+        !cluster->light_ctrl_suppress) {
+        light_ctrl_held_tick(cluster->light_ctrl_role);
+    }
     hal_zigbee_notify_attribute_changed(cluster->endpoint,
                                         ZCL_CLUSTER_MULTISTATE_INPUT_BASIC,
                                         ZCL_ATTR_MULTISTATE_INPUT_PRESENT_VALUE);
@@ -561,6 +625,20 @@ void switch_cluster_on_write_attr(zigbee_switch_cluster *cluster,
             cluster->button->pressed_when_high = 0;
         }
     }
+    if (attribute_id == ZCL_ATTR_ONOFF_CONFIGURATION_LIGHT_CTRL_ROLE &&
+        cluster->light_ctrl_role > LIGHT_CTRL_ROLE_UP) {
+        cluster->light_ctrl_role = LIGHT_CTRL_ROLE_NONE;
+    }
+    if (attribute_id == ZCL_ATTR_ONOFF_CONFIGURATION_LIGHT_CTRL_STATE) {
+        // Runtime state only, nothing to persist.
+        light_ctrl_on_state_written();
+        return;
+    }
+    if (attribute_id == ZCL_ATTR_ONOFF_CONFIGURATION_LIGHT_CTRL_ROLE ||
+        attribute_id == ZCL_ATTR_ONOFF_CONFIGURATION_LIGHT_CTRL_PROFILE) {
+        light_ctrl_store_to_nv(cluster->switch_idx, cluster->light_ctrl_role);
+        return;
+    }
     switch_cluster_store_attrs_to_nv(cluster);
 }
 
@@ -581,6 +659,8 @@ void switch_cluster_store_attrs_to_nv(zigbee_switch_cluster *cluster) {
 }
 
 void switch_cluster_load_attrs_from_nv(zigbee_switch_cluster *cluster) {
+    light_ctrl_load_from_nv(cluster->switch_idx, &cluster->light_ctrl_role);
+
     hal_nvm_status_t st = hal_nvm_read(
         NV_ITEM_SWITCH_CLUSTER_DATA(cluster->switch_idx),
         sizeof(zigbee_switch_cluster_config), (uint8_t *)&nv_config_buffer);

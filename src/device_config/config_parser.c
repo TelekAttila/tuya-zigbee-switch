@@ -62,7 +62,7 @@ uint8_t cover_switch_clusters_cnt = 0;
 zigbee_cover_cluster cover_clusters[3];
 uint8_t cover_clusters_cnt = 0;
 
-hal_zigbee_cluster  clusters[32];
+hal_zigbee_cluster  clusters[36];
 hal_zigbee_endpoint endpoints[10];
 
 uint16_t relay_pulse_ms = 100;

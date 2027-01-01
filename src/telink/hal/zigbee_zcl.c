@@ -203,6 +203,13 @@ void telink_zigbee_hal_zcl_init(hal_zigbee_endpoint *endpoints,
             if (cluster->cluster_id == ZCL_CLUSTER_OTA) {
                 continue;
             }
+            if (cluster->cluster_id == 0x0300 && // Color Control
+                !cluster->is_server) {
+                // Send-only client cluster (light controller): it has to be
+                // in the simple descriptor so it can be bound, but there is
+                // nothing to register with the ZCL layer.
+                continue;
+            }
             cluster_info_ptr->clusterId           = cluster->cluster_id;
             cluster_info_ptr->manuCode            = 0;
             cluster_info_ptr->attrTbl             = attr_table_ptr;

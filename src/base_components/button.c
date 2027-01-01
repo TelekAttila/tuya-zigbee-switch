@@ -49,7 +49,7 @@ void _btn_update_callback(void *arg) {
                          button->debounce_last_change);
 
     if (button->pressed && !button->long_pressed) {
-        uint32_t pressed_for = hal_millis() - button->pressed_at_ms;
+        uint32_t pressed_for      = hal_millis() - button->pressed_at_ms;
         uint32_t until_long_press = pressed_for < button->long_press_duration_ms
                                    ? button->long_press_duration_ms - pressed_for
                                    : 0;

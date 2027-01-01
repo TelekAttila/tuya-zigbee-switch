@@ -24,7 +24,7 @@ const uint16_t multistate_num_of_states  = 3;
 // Reported on every switch that is currently part of a "combo" (two or more
 // switches on this device physically held down at the same time). Only used
 // in momentary modes; toggle-type switches never enter combo.
-#define MULTISTATE_COMBO_PRESS     5
+#define MULTISTATE_COMBO_PRESS    5
 
 extern zigbee_relay_cluster relay_clusters[];
 extern uint8_t relay_clusters_cnt;

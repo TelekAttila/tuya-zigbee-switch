@@ -6,19 +6,19 @@
 
 // Clusters
 
-#define ZCL_CLUSTER_BASIC                     0
-#define ZCL_CLUSTER_POWER_CFG                 1
-#define ZCL_CLUSTER_ON_OFF                    6
-#define ZCL_CLUSTER_ON_OFF_SWITCH_CONFIG      7
-#define ZCL_CLUSTER_MULTISTATE_INPUT_BASIC    0x0012
-#define ZCL_CLUSTER_LEVEL_CONTROL             0x0008
-#define ZCL_CLUSTER_GROUPS                    0x0004
-#define ZCL_CLUSTER_OTA_BOOTLOAD              0x0019
-#define ZCL_CLUSTER_WINDOW_COVERING           0x0102
-#define ZCL_CLUSTER_COLOR_CONTROL             0x0300
+#define ZCL_CLUSTER_BASIC                          0
+#define ZCL_CLUSTER_POWER_CFG                      1
+#define ZCL_CLUSTER_ON_OFF                         6
+#define ZCL_CLUSTER_ON_OFF_SWITCH_CONFIG           7
+#define ZCL_CLUSTER_MULTISTATE_INPUT_BASIC         0x0012
+#define ZCL_CLUSTER_LEVEL_CONTROL                  0x0008
+#define ZCL_CLUSTER_GROUPS                         0x0004
+#define ZCL_CLUSTER_OTA_BOOTLOAD                   0x0019
+#define ZCL_CLUSTER_WINDOW_COVERING                0x0102
+#define ZCL_CLUSTER_COLOR_CONTROL                  0x0300
 #define ZCL_CMD_COLOR_MOVE_TO_COLOR                0x07
 #define ZCL_CMD_COLOR_MOVE_TO_COLOR_TEMPERATURE    0x0a
-#define ZCL_CLUSTER_COVER_SWITCH_CONFIG       0xFC01
+#define ZCL_CLUSTER_COVER_SWITCH_CONFIG            0xFC01
 
 
 // Attributes
@@ -77,9 +77,9 @@
 #define ZCL_ATTR_ONOFF_CONFIGURATION_SWITCH_LONG_PRESS_DUR     0xff03
 #define ZCL_ATTR_ONOFF_CONFIGURATION_SWITCH_LEVEL_MOVE_RATE    0xff04
 #define ZCL_ATTR_ONOFF_CONFIGURATION_SWITCH_BINDING_MODE       0xff05
-#define ZCL_ATTR_ONOFF_CONFIGURATION_LIGHT_CTRL_ROLE            0xff06
-#define ZCL_ATTR_ONOFF_CONFIGURATION_LIGHT_CTRL_PROFILE         0xff07
-#define ZCL_ATTR_ONOFF_CONFIGURATION_LIGHT_CTRL_STATE           0xff08
+#define ZCL_ATTR_ONOFF_CONFIGURATION_LIGHT_CTRL_ROLE           0xff06
+#define ZCL_ATTR_ONOFF_CONFIGURATION_LIGHT_CTRL_PROFILE        0xff07
+#define ZCL_ATTR_ONOFF_CONFIGURATION_LIGHT_CTRL_STATE          0xff08
 
 
 // Multistate cluster

@@ -201,7 +201,7 @@ void parse_config() {
             // Heartbeat while held: lets switch_cluster re-assert its current
             // state periodically and detect a sibling switch being pressed
             // mid-hold (combo detection).
-            buttons[buttons_cnt].held_tick_interval_ms   = 150;
+            buttons[buttons_cnt].held_tick_interval_ms = 150;
 
             if (entry[3] == 'd')
                 buttons[buttons_cnt].pressed_when_high = 1;
